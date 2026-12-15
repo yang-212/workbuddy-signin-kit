@@ -40,10 +40,12 @@ def main():
     cron = os.environ.get("SCHEDULE_CRON", "").strip()
     run_id = os.environ.get("RUN_ID", "")
 
-    # ---------- 心跳：计划班次 vs 实际执行，GitHub 排队延迟一目了然 ----------
+    # ---------- 排程：计划班次 vs 实际执行，GitHub 排队延迟一目了然 ----------
     # delay_mins 供卡片高亮用：延迟超过 12 小时说明队列积压严重（近况常态）
     CRON_BJ = {"43 21 * * *": "05:43", "43 4 * * *": "12:43"}
+    SHIFT_NAME = {"43 21 * * *": "早班", "43 4 * * *": "午班"}
     delay_mins = None
+    shift_label = SHIFT_NAME.get(cron, "手动触发" if event != "schedule" else "未知班次")
     beat = "手动触发" if event != "schedule" else "计划班次 %s" % (CRON_BJ.get(cron, cron or "?"))
     if event == "schedule" and cron in CRON_BJ and os.environ.get("RUN_STARTED"):
         try:
@@ -54,27 +56,36 @@ def main():
                     for d in (0, 1)]
             planned = max(c for c in cand if c <= bj)
             delay_mins = int((bj - planned).total_seconds() // 60)
-            beat = "计划 %s → 实际 %s（排队延迟 %d 小时 %d 分）" % (
-                CRON_BJ[cron], bj.strftime("%H:%M"), delay_mins // 60, delay_mins % 60)
+            # 日期必须有：队列积压常超半天，没有日期「实际 05:39」看不出是哪天
+            cross = "" if planned.date() == bj.date() else "跨日补跑 · "
+            beat = "计划 %s %s → 实际 %s %s（%s延迟 %d 小时 %d 分）" % (
+                planned.strftime("%m/%d"), CRON_BJ[cron],
+                bj.strftime("%m/%d"), bj.strftime("%H:%M"),
+                cross, delay_mins // 60, delay_mins % 60)
         except Exception:                                   # noqa: BLE001
             pass
 
-    # 心跳行前缀：正常 🕐；延迟 > 12h 用 ⚠️ 提示队列积压
+    # 前缀：正常 🕐；延迟 > 12h 用 ⚠️ 提示队列积压
     beat_prefix = "⚠️" if (delay_mins is not None and delay_mins > 720) else "🕐"
 
     RESULT_SHORT = {
         "CLAIMED": "已领取", "ALREADY": "已签过·幂等跳过",
         "SUCCESS": "成功", "GROWTH": "成长完成",
     }
-    title = "✅ WorkBuddy 签到正常" if ok else "❌ WorkBuddy 签到异常"
+    title = ("✅ WorkBuddy 签到正常" if ok else "❌ WorkBuddy 签到异常") + " · %s" % shift_label
     if ok:
         sign = ("领取 + %s 积分" % credit) if (result == "CLAIMED" and credit) else "已签过 ✓"
     else:
         sign = result
-    note = "%s %s ｜ 云端兜底 ｜ 状态 %s · %s ｜ run %s" % (
-        beat_prefix, beat, result, RESULT_SHORT.get(result, "未知"), run_id)
-    # 卡片正文独立心跳行（比底部 note 小字醒目）
-    beat_line = "%s 心跳：%s" % (beat_prefix, beat)
+    repo_env = os.environ.get("GITHUB_REPOSITORY", "")
+    run_id_env = os.environ.get("GITHUB_RUN_ID") or run_id
+    run_url = ("https://github.com/%s/actions/runs/%s" % (repo_env, run_id_env)
+               if repo_env and run_id_env else "")
+    note = "🌐 云端兜底 ｜ 状态 %s · %s ｜ run %s" % (
+        result, RESULT_SHORT.get(result, "未知"), run_id)
+    note_md = note + (" · [查看日志 ↗](%s)" % run_url if run_url else "")
+    # 卡片正文独立排程行
+    beat_line = "%s 排程：%s" % (beat_prefix, beat)
 
     # ---------- 统计三行（markdown 通道共用） ----------
     def stat_lines(color=True):
@@ -119,7 +130,7 @@ def main():
                         {"tag": "div", "text": {"tag": "lark_md", "content": beat_line}},
                         {"tag": "div", "text": {"tag": "lark_md", "content": report}},
                         {"tag": "hr"},
-                        {"tag": "note", "elements": [{"tag": "plain_text", "content": note}]},
+                        {"tag": "div", "text": {"tag": "lark_md", "content": note_md}},
                     ],
                 },
             }
@@ -136,7 +147,7 @@ def main():
     wecom_hook = os.environ.get("WECOM_WEBHOOK", "").strip()
     if wecom_hook:
         try:
-            md = "%s\n%s\n> %s\n%s" % (title, stat_lines(), report.replace("\n", " "), note)
+            md = "%s\n%s\n> %s\n%s\n%s" % (title, stat_lines(), report.replace("\n", " "), beat_line, note)
             payload = {"msgtype": "markdown", "markdown": {"content": md}}
             req = urllib.request.Request(
                 wecom_hook, data=json.dumps(payload).encode("utf-8"),
@@ -152,7 +163,7 @@ def main():
     sendkey = os.environ.get("SERVERCHAN_SENDKEY", "").strip()
     if sendkey:
         try:
-            desp = "%s\n\n%s\n\n> %s\n\n%s" % (stat_lines(color=False), report, report, note)
+            desp = "%s\n\n%s\n\n> %s\n\n%s\n%s" % (stat_lines(color=False), report, report, beat_line, note)
             data = urllib.parse.urlencode({"title": title, "desp": desp}).encode("utf-8")
             req = urllib.request.Request(
                 "https://sctapi.ftqq.com/%s.send" % sendkey, data=data, method="POST")
@@ -192,7 +203,7 @@ def main():
                             "credit": {"value": (credit or "—")[:40]},
                             "total": {"value": ("%s　连签 %s 天" % (total or "—", streak or "—"))[:40]},
                             "report": {"value": report[:100]},
-                            "beat": {"value": note[:60]},
+                            "beat": {"value": beat_line[:60]},
                         },
                     }
                     req = urllib.request.Request(
