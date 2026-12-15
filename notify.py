@@ -40,8 +40,10 @@ def main():
     cron = os.environ.get("SCHEDULE_CRON", "").strip()
     run_id = os.environ.get("RUN_ID", "")
 
-    # ---------- 心跳行：计划班次 vs 实际执行，GitHub 排队延迟一目了然 ----------
+    # ---------- 心跳：计划班次 vs 实际执行，GitHub 排队延迟一目了然 ----------
+    # delay_mins 供卡片高亮用：延迟超过 12 小时说明队列积压严重（近况常态）
     CRON_BJ = {"43 21 * * *": "05:43", "43 4 * * *": "12:43"}
+    delay_mins = None
     beat = "手动触发" if event != "schedule" else "计划班次 %s" % (CRON_BJ.get(cron, cron or "?"))
     if event == "schedule" and cron in CRON_BJ and os.environ.get("RUN_STARTED"):
         try:
@@ -51,11 +53,14 @@ def main():
             cand = [(bj - timedelta(days=d)).replace(hour=hh, minute=mm, second=0, microsecond=0)
                     for d in (0, 1)]
             planned = max(c for c in cand if c <= bj)
-            mins = int((bj - planned).total_seconds() // 60)
+            delay_mins = int((bj - planned).total_seconds() // 60)
             beat = "计划 %s → 实际 %s（排队延迟 %d 小时 %d 分）" % (
-                CRON_BJ[cron], bj.strftime("%H:%M"), mins // 60, mins % 60)
+                CRON_BJ[cron], bj.strftime("%H:%M"), delay_mins // 60, delay_mins % 60)
         except Exception:                                   # noqa: BLE001
             pass
+
+    # 心跳行前缀：正常 🕐；延迟 > 12h 用 ⚠️ 提示队列积压
+    beat_prefix = "⚠️" if (delay_mins is not None and delay_mins > 720) else "🕐"
 
     RESULT_SHORT = {
         "CLAIMED": "已领取", "ALREADY": "已签过·幂等跳过",
@@ -66,8 +71,10 @@ def main():
         sign = ("领取 + %s 积分" % credit) if (result == "CLAIMED" and credit) else "已签过 ✓"
     else:
         sign = result
-    note = "🕐 %s ｜ 云端兜底 ｜ 状态 %s · %s ｜ run %s" % (
-        beat, result, RESULT_SHORT.get(result, "未知"), run_id)
+    note = "%s %s ｜ 云端兜底 ｜ 状态 %s · %s ｜ run %s" % (
+        beat_prefix, beat, result, RESULT_SHORT.get(result, "未知"), run_id)
+    # 卡片正文独立心跳行（比底部 note 小字醒目）
+    beat_line = "%s 心跳：%s" % (beat_prefix, beat)
 
     # ---------- 统计三行（markdown 通道共用） ----------
     def stat_lines(color=True):
@@ -109,6 +116,7 @@ def main():
                     "elements": [
                         stat,
                         {"tag": "hr"},
+                        {"tag": "div", "text": {"tag": "lark_md", "content": beat_line}},
                         {"tag": "div", "text": {"tag": "lark_md", "content": report}},
                         {"tag": "hr"},
                         {"tag": "note", "elements": [{"tag": "plain_text", "content": note}]},
