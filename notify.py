@@ -75,7 +75,18 @@ def main():
         "CLAIMED": "已领取", "ALREADY": "已签过·幂等跳过",
         "SUCCESS": "成功", "GROWTH": "成长完成",
     }
-    title = ("✅ WorkBuddy 签到正常" if ok else "❌ WorkBuddy 签到异常") + " · %s" % shift_label
+    # 卡片颜色分级：领取积分=绿、幂等巡检=蓝、失败=红
+    # 蓝色卡的语义：这班流程活着、无新入账（已签过），区别于真正领到积分的绿卡
+    if not ok:
+        header_tpl = "red"
+        title = "❌ WorkBuddy 签到异常"
+    elif result in ("CLAIMED", "SUCCESS", "GROWTH"):
+        header_tpl = "green"
+        title = "✅ WorkBuddy 签到正常"
+    else:
+        header_tpl = "blue"
+        title = "🔎 WorkBuddy 签到巡检"
+    title = "%s · %s" % (title, shift_label)
     if ok:
         sign = ("领取 + %s 积分" % credit) if (result == "CLAIMED" and credit) else "已签过 ✓"
     else:
@@ -124,7 +135,7 @@ def main():
                 "card": {
                     "config": {"wide_screen_mode": True},
                     "header": {
-                        "template": "green" if ok else "red",
+                        "template": header_tpl,
                         "title": {"tag": "plain_text", "content": title},
                     },
                     "elements": [
