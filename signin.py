@@ -400,13 +400,37 @@ def _windows_registry_runtimes():
                 continue
 
 
+def _launcher_app_exe(exe_path):
+    """新版 WorkBuddy（≥5.13）的顶层 WorkBuddy.exe 只是启动器（几百 KB 的 stub）：
+    它忽略 ELECTRON_RUN_AS_NODE，运行 `-e` 时只会打印 activation-log 并拉起客户端，
+    导致解密 helper 收不到 JSON 而报 HELPER_PROTOCOL。真正的 Electron 本体在
+    versions/<版本>/WorkBuddy-app.exe。返回其中版本号最新的一份；结构不存在则 None。
+    （旧版客户端没有 versions/<v>/WorkBuddy-app.exe 布局，本函数返回 None，行为不变。）"""
+    try:
+        versions_dir = os.path.join(os.path.dirname(exe_path), "versions")
+        if not os.path.isdir(versions_dir):
+            return None
+        best = None
+        for name in os.listdir(versions_dir):
+            if name.startswith("."):
+                continue  # 如 .5.13.1.stub 这类隐藏的 stub 目录
+            cand = os.path.join(versions_dir, name, "WorkBuddy-app.exe")
+            if os.path.isfile(cand):
+                key = tuple(int(x) for x in re.findall(r"\d+", name)[:4]) or (0,)
+                if best is None or key > best[0]:
+                    best = (key, cand)
+        return best[1] if best else None
+    except OSError:
+        return None
+
+
 def find_workbuddy_runtime():
     override = os.environ.get("WORKBUDDY_EXE")
     if override:
         path = os.path.abspath(os.path.expanduser(override))
         if not os.path.isfile(path) or (os.name != "nt" and not os.access(path, os.X_OK)):
             raise AuthError("INVALID_RUNTIME_PATH")
-        return path
+        return _launcher_app_exe(path) or path
     home = os.path.expanduser("~")
     candidates = []
     if sys.platform == "win32":
@@ -420,12 +444,12 @@ def find_workbuddy_runtime():
                       for root in ("/Applications", os.path.join(home, "Applications"))]
     for path in candidates:
         if path and os.path.isfile(path) and (os.name == "nt" or os.access(path, os.X_OK)):
-            return os.path.abspath(path)
+            return _launcher_app_exe(os.path.abspath(path)) or os.path.abspath(path)
     if sys.platform == "win32":
         with closing(_windows_registry_runtimes()) as entries:
             registered = next(entries, None)
         if registered:
-            return registered
+            return _launcher_app_exe(registered) or registered
     raise AuthError("RUNTIME_NOT_FOUND")
 
 
