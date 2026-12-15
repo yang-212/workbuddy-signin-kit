@@ -46,7 +46,9 @@ def main():
     SHIFT_NAME = {"43 21 * * *": "早班", "43 4 * * *": "午班"}
     delay_mins = None
     shift_label = SHIFT_NAME.get(cron, "手动触发" if event != "schedule" else "未知班次")
-    beat = "手动触发" if event != "schedule" else "计划班次 %s" % (CRON_BJ.get(cron, cron or "?"))
+    # 底部 note 用短版：只到几点或「手动触发」
+    beat_short = "手动触发" if event != "schedule" else "计划班次 %s" % (CRON_BJ.get(cron, cron or "?"))
+    beat = beat_short
     if event == "schedule" and cron in CRON_BJ and os.environ.get("RUN_STARTED"):
         try:
             start = datetime.fromisoformat(os.environ["RUN_STARTED"].replace("Z", "+00:00"))
@@ -58,7 +60,8 @@ def main():
             delay_mins = int((bj - planned).total_seconds() // 60)
             # 日期必须有：队列积压常超半天，没有日期「实际 05:39」看不出是哪天
             cross = "" if planned.date() == bj.date() else "跨日补跑 · "
-            beat = "计划 %s %s → 实际 %s %s（%s延迟 %d 小时 %d 分）" % (
+            # 正文行用详细版
+            beat = "计划班次 %s %s → 实际执行 %s %s（%s延迟 %d 小时 %d 分）" % (
                 planned.strftime("%m/%d"), CRON_BJ[cron],
                 bj.strftime("%m/%d"), bj.strftime("%H:%M"),
                 cross, delay_mins // 60, delay_mins % 60)
@@ -81,11 +84,11 @@ def main():
     run_id_env = os.environ.get("GITHUB_RUN_ID") or run_id
     run_url = ("https://github.com/%s/actions/runs/%s" % (repo_env, run_id_env)
                if repo_env and run_id_env else "")
-    note = "🌐 云端兜底 ｜ 状态 %s · %s ｜ run %s" % (
-        result, RESULT_SHORT.get(result, "未知"), run_id)
+    note = "🕐 %s ｜ 云端兜底 ｜ 状态 %s · %s ｜ run %s" % (
+        beat_short, result, RESULT_SHORT.get(result, "未知"), run_id)
     note_md = note + (" · [查看日志 ↗](%s)" % run_url if run_url else "")
-    # 卡片正文独立排程行
-    beat_line = "%s 排程：%s" % (beat_prefix, beat)
+    # 卡片正文独立计划班次行（详细版：双日期 + 延迟）
+    beat_line = "%s %s" % (beat_prefix, beat)
 
     # ---------- 统计三行（markdown 通道共用） ----------
     def stat_lines(color=True):
