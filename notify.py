@@ -60,8 +60,8 @@ def main():
             delay_mins = int((bj - planned).total_seconds() // 60)
             # 日期必须有：队列积压常超半天，没有日期「实际 05:39」看不出是哪天
             cross = "" if planned.date() == bj.date() else "跨日补跑 · "
-            # 正文行用详细版
-            beat = "计划班次 %s %s → 实际执行 %s %s（%s延迟 %d 小时 %d 分）" % (
+            # 正文行用详细版（执行记录：计划 → 实际 + 延迟）
+            beat = "执行记录：计划 %s %s → 实际 %s %s（%s延迟 %d 小时 %d 分）" % (
                 planned.strftime("%m/%d"), CRON_BJ[cron],
                 bj.strftime("%m/%d"), bj.strftime("%H:%M"),
                 cross, delay_mins // 60, delay_mins % 60)
