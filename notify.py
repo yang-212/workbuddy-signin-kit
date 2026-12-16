@@ -75,19 +75,25 @@ def main():
 
     RESULT_SHORT = {
         "CLAIMED": "已领取", "ALREADY": "已签过·幂等跳过",
-        "SUCCESS": "成功", "GROWTH": "成长完成",
+        "SUCCESS": "成功", "GROWTH": "成长完成", "ERROR": "执行出错",
     }
-    # 卡片颜色分级：领取积分=绿、幂等巡检=蓝、失败=红
-    # 蓝色卡的语义：这班流程活着、无新入账（已签过），区别于真正领到积分的绿卡
+    # 卡片三档分级（v3）：
+    #   绿卡 claim   —— 云端实际领取，完整统计栏 + 明细，唯一值得细看的卡
+    #   蓝卡 inspect —— 幂等巡检，瘦身版（两行字），扫一眼即弃
+    #   红卡 error   —— 执行异常，自带「怎么处理」指引，收到就知道第一步做什么
     if not ok:
+        tier = "error"
         header_tpl = "red"
-        title = "❌ WorkBuddy 签到异常"
+        title = "❌ WorkBuddy 签到异常 · 今日未入账"
     elif result in ("CLAIMED", "SUCCESS", "GROWTH"):
+        tier = "claim"
         header_tpl = "green"
-        title = "✅ WorkBuddy 签到正常"
+        title = ("✅ WorkBuddy 签到入账 · +%s" % credit
+                 if (result == "CLAIMED" and credit) else "✅ WorkBuddy 签到正常")
     else:
+        tier = "inspect"
         header_tpl = "blue"
-        title = "🔎 WorkBuddy 签到巡检"
+        title = "🔎 WorkBuddy 签到巡检 · 无新入账"
     title = "%s · %s" % (title, shift_label)
     if ok:
         sign = ("领取 + %s 积分" % credit) if (result == "CLAIMED" and credit) else "已签过 ✓"
@@ -123,15 +129,55 @@ def main():
                 return {"tag": "column", "width": "weighted", "weight": 1,
                         "elements": [{"tag": "div",
                                       "text": {"tag": "lark_md", "content": text}}]}
-            stat = {
-                "tag": "column_set", "flex_mode": "trisect",
-                "background_style": "grey", "horizontal_spacing": "default",
-                "columns": [
-                    col("今日签到\n**%s**" % sign),
-                    col("累积获得\n**%s**" % (total or "—")),
-                    col(("连续签到\n**%s 天**" % streak) if (ok and streak) else "连续签到\n**—**"),
-                ],
-            }
+
+            if tier == "inspect":
+                # 蓝卡瘦身版：去掉三格统计栏，一行带过保底信息
+                elements = [
+                    {"tag": "div", "text": {"tag": "lark_md", "content":
+                        "今日已签过 ✓ ｜ 累积获得 **%s** ｜ 连续签到 **%s 天**" % (total or "—", streak or "—")}},
+                    {"tag": "hr"},
+                    {"tag": "div", "text": {"tag": "lark_md", "content": beat_line}},
+                    {"tag": "hr"},
+                    {"tag": "div", "text": {"tag": "lark_md", "content": note_md}},
+                ]
+            elif tier == "error":
+                # 红卡：单格状态 + 明细 +「怎么处理」三行指引
+                stat = {"tag": "column_set", "flex_mode": "bisect",
+                        "background_style": "grey", "horizontal_spacing": "default",
+                        "columns": [col("今日签到\n**%s · %s**" % (
+                            result, RESULT_SHORT.get(result, "未知")))]}
+                fix_text = ("**怎么处理（按顺序判断）**\n"
+                            "电脑开着：对 WorkBuddy 说「**凭据续期**」，下一班自动恢复\n"
+                            "电脑关机中：忽略这张卡，明早本机 09:30 签上并自动续期\n"
+                            "连续两天红卡：说「签到 doctor」做全链路体检")
+                elements = [
+                    stat,
+                    {"tag": "hr"},
+                    {"tag": "div", "text": {"tag": "lark_md", "content": report}},
+                    {"tag": "hr"},
+                    {"tag": "div", "text": {"tag": "lark_md", "content": fix_text}},
+                    {"tag": "hr"},
+                    {"tag": "div", "text": {"tag": "lark_md", "content": note_md}},
+                ]
+            else:
+                # 绿卡：完整三格统计栏 + 明细
+                stat = {
+                    "tag": "column_set", "flex_mode": "trisect",
+                    "background_style": "grey", "horizontal_spacing": "default",
+                    "columns": [
+                        col("今日签到\n**%s**" % sign),
+                        col("累积获得\n**%s**" % (total or "—")),
+                        col(("连续签到\n**%s 天**" % streak) if (ok and streak) else "连续签到\n**—**"),
+                    ],
+                }
+                elements = [
+                    stat,
+                    {"tag": "hr"},
+                    {"tag": "div", "text": {"tag": "lark_md", "content": beat_line}},
+                    {"tag": "div", "text": {"tag": "lark_md", "content": report}},
+                    {"tag": "hr"},
+                    {"tag": "div", "text": {"tag": "lark_md", "content": note_md}},
+                ]
             payload = {
                 "msg_type": "interactive",
                 "card": {
@@ -140,14 +186,7 @@ def main():
                         "template": header_tpl,
                         "title": {"tag": "plain_text", "content": title},
                     },
-                    "elements": [
-                        stat,
-                        {"tag": "hr"},
-                        {"tag": "div", "text": {"tag": "lark_md", "content": beat_line}},
-                        {"tag": "div", "text": {"tag": "lark_md", "content": report}},
-                        {"tag": "hr"},
-                        {"tag": "div", "text": {"tag": "lark_md", "content": note_md}},
-                    ],
+                    "elements": elements,
                 },
             }
             req = urllib.request.Request(
