@@ -49,10 +49,12 @@ def main():
     # 底部 note 用短版：只到几点或「手动触发」
     beat_short = "手动触发" if event != "schedule" else "计划班次 %s" % (CRON_BJ.get(cron, cron or "?"))
     beat = beat_short
-    if event == "schedule" and cron in CRON_BJ and os.environ.get("RUN_STARTED"):
+    if event == "schedule" and cron in CRON_BJ:
         try:
-            start = datetime.fromisoformat(os.environ["RUN_STARTED"].replace("Z", "+00:00"))
-            bj = start.astimezone(timezone(timedelta(hours=8)))
+            # 注意：github.run_started_at 在 Actions 上下文中不存在（那是 REST API 字段），
+            # workflow 传来的 RUN_STARTED 恒为空——因此用 notify 自身运行时刻近似实际执行
+            # 时刻（推送步骤在 job 末尾运行，误差仅几分钟，对小时级延迟显示无影响）
+            bj = datetime.now(timezone.utc).astimezone(timezone(timedelta(hours=8)))
             hh, mm = map(int, CRON_BJ[cron].split(":"))
             cand = [(bj - timedelta(days=d)).replace(hour=hh, minute=mm, second=0, microsecond=0)
                     for d in (0, 1)]
